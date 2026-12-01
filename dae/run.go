@@ -149,6 +149,12 @@ loop:
 
 			// New control plane.
 			obj := c.EjectBpf()
+			// Non-staged wing reload: drop previous TCX link fds so the
+			// candidate can Attach on dae0peer/netkit (sole-slot EEXIST).
+			// BPF objects stay in obj; ReviveAfterFailedReload rebinds on failure.
+			if releaseErr := c.ReleaseTCHooksAfterEject(); releaseErr != nil {
+				log.WithError(releaseErr).Warnln("[Reload] Failed to release previous TC hooks after BPF eject")
+			}
 			var dnsCache map[string]*control.DnsCache
 			if conf.Dns.IpVersionPrefer == newConf.Dns.IpVersionPrefer {
 				// Only keep dns cache when ip version preference not change.

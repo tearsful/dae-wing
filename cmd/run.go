@@ -110,15 +110,10 @@ var (
 				}
 				os.Exit(1)
 			}()
-			// Reload with running state.
-			if err := restoreRunningState(); err != nil {
-				logrus.Warnln("Failed to restore last running state:", err)
-			}
 
-			// Schedule geosite/geoip auto-update (panel-configurable).
-			geoupdate.Start()
-
-			// ListenAndServe GraphQL.
+			// ListenAndServe GraphQL BEFORE restoreRunningState. Restoring a
+			// previous run can block on WaitForNetwork / control-plane reload;
+			// the panel must still bind :2023 so operators can recover.
 			schema, err := graphql.Schema()
 			if err != nil {
 				errorExit(err)
@@ -146,6 +141,15 @@ var (
 					errorExit(err)
 				}
 			}()
+
+			// Schedule geosite/geoip auto-update (panel-configurable).
+			geoupdate.Start()
+
+			// Reload with running state (may wait for network / rebuild plane).
+			if err := restoreRunningState(); err != nil {
+				logrus.Warnln("Failed to restore last running state:", err)
+			}
+
 			sigs := make(chan os.Signal, 1)
 			signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGKILL, syscall.SIGILL)
 			for sig := range sigs {

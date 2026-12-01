@@ -31,6 +31,11 @@ var (
 	EmptyGlobalSection       = `global {}`
 )
 
+// networkWaitTimeout bounds how long wing waits for WAN before continuing.
+// Must stay aligned with dae-core/cmd.networkWaitTimeout so a flaky network
+// cannot block GraphQL panel startup forever via restoreRunningState.
+const networkWaitTimeout = 5 * time.Minute
+
 func NecessaryOutbounds(routing *daeConfig.Routing) (outbounds []string) {
 	if f, err := daeConfig.ParseFunctionOrString(routing.Fallback); err == nil {
 		outbounds = append(outbounds, f.Name)
@@ -113,7 +118,12 @@ func WaitForNetwork(log *logrus.Logger, directDialer netproxy.Dialer) {
 		Timeout: epo,
 	}
 	log.Infoln("Waiting for network...")
+	deadline := time.Now().Add(networkWaitTimeout)
 	for i := 0; ; i++ {
+		if !time.Now().Before(deadline) {
+			log.Warnf("Network still unreachable after %v; continuing so the panel and local nodes stay usable. Set disable_waiting_network: true to skip this wait.", networkWaitTimeout)
+			return
+		}
 		resp, err := client.Get(cmd.CheckNetworkLinks[i%len(cmd.CheckNetworkLinks)])
 		if err != nil {
 			log.Debugln("CheckNetwork:", err)
@@ -125,12 +135,12 @@ func WaitForNetwork(log *logrus.Logger, directDialer netproxy.Dialer) {
 			time.Sleep(epo)
 			continue
 		}
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if resp.StatusCode >= 200 && resp.StatusCode < 500 {
-			break
+			log.Infoln("Network online.")
+			return
 		}
 		log.Infof("Bad status: %v (%v)", resp.Status, resp.StatusCode)
 		time.Sleep(epo)
 	}
-	log.Infoln("Network online.")
 }

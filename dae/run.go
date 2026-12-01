@@ -223,6 +223,45 @@ loop:
 				/* dae-wing end */
 			}
 
+			// Shared-BPF maintenance CAS needs the predecessor peer. Construction
+			// deliberately skips activation for shared reloads; link then activate
+			// before retiring the old plane.
+			if err := c.LinkRoutingEpochPeer(newC); err != nil {
+				log.WithError(err).Errorln("[Reload] Failed to link routing epoch peers")
+				_ = newC.Close()
+				if releaseErr := c.ReleaseTCHooksAfterEject(); releaseErr != nil {
+					log.WithError(releaseErr).Warnln("[Reload] Failed to re-purge TC orphans after peer link failure")
+				}
+				if reviveErr := c.ReviveAfterFailedReload(obj); reviveErr != nil {
+					log.WithFields(logrus.Fields{"err": err, "revive_err": reviveErr}).
+						Errorln("[Reload] Peer link failed; also failed to revive previous plane")
+					if newReloadMsg.Callback != nil {
+						newReloadMsg.Callback <- fmt.Errorf("reload peer link failed and revive failed: %w", err)
+					}
+				} else if newReloadMsg.Callback != nil {
+					newReloadMsg.Callback <- fmt.Errorf("reload peer link failed; kept previous control plane: %w", err)
+				}
+				continue
+			}
+			if err := newC.ActivateBpfMaintenance(); err != nil {
+				log.WithError(err).Errorln("[Reload] Failed to activate BPF maintenance runtime")
+				c.UnlinkRoutingEpochPeer(newC)
+				_ = newC.Close()
+				if releaseErr := c.ReleaseTCHooksAfterEject(); releaseErr != nil {
+					log.WithError(releaseErr).Warnln("[Reload] Failed to re-purge TC orphans after maintenance activate failure")
+				}
+				if reviveErr := c.ReviveAfterFailedReload(obj); reviveErr != nil {
+					log.WithFields(logrus.Fields{"err": err, "revive_err": reviveErr}).
+						Errorln("[Reload] Maintenance activate failed; also failed to revive previous plane")
+					if newReloadMsg.Callback != nil {
+						newReloadMsg.Callback <- fmt.Errorf("reload maintenance activate failed and revive failed: %w", err)
+					}
+				} else if newReloadMsg.Callback != nil {
+					newReloadMsg.Callback <- fmt.Errorf("reload maintenance activate failed; kept previous control plane: %w", err)
+				}
+				continue
+			}
+
 			// Inject bpf objects into the new control plane life-cycle.
 			newC.InjectBpf(obj)
 

@@ -168,12 +168,19 @@ loop:
 				newC, err = newControlPlane(log, obj, dnsCache, conf, externGeoDataDirs)
 				if err != nil {
 					// Do NOT Fatalln: that crash-loops supervisord and takes down
-					// the :2023 panel. Reinstate BPF on the previous plane so
-					// operators can fix the bad config from the UI.
-					c.InjectBpf(obj)
-					log.WithFields(logrus.Fields{
-						"err": err,
-					}).Errorln("[Reload] Failed to roll back; keeping previous control plane")
+					// the :2023 panel. Reinstate BPF + interface manager on the
+					// previous plane so operators can fix the bad config from the UI.
+					// EjectBpf closes ifmgr; InjectBpf alone would leave hotplug dead.
+					if reviveErr := c.ReviveAfterFailedReload(obj); reviveErr != nil {
+						log.WithFields(logrus.Fields{
+							"err":        err,
+							"revive_err": reviveErr,
+						}).Errorln("[Reload] Failed to roll back; also failed to fully revive previous plane")
+					} else {
+						log.WithFields(logrus.Fields{
+							"err": err,
+						}).Errorln("[Reload] Failed to roll back; keeping previous control plane")
+					}
 					if newReloadMsg.Callback != nil {
 						newReloadMsg.Callback <- fmt.Errorf("reload failed and rollback failed: %w", err)
 					}

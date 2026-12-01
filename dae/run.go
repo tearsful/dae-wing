@@ -176,13 +176,16 @@ loop:
 							"err":        err,
 							"revive_err": reviveErr,
 						}).Errorln("[Reload] Failed to roll back; also failed to fully revive previous plane")
+						if newReloadMsg.Callback != nil {
+							newReloadMsg.Callback <- fmt.Errorf("reload failed and rollback failed: %w", err)
+						}
 					} else {
 						log.WithFields(logrus.Fields{
 							"err": err,
 						}).Errorln("[Reload] Failed to roll back; keeping previous control plane")
-					}
-					if newReloadMsg.Callback != nil {
-						newReloadMsg.Callback <- fmt.Errorf("reload failed and rollback failed: %w", err)
+						if newReloadMsg.Callback != nil {
+							newReloadMsg.Callback <- fmt.Errorf("reload failed; kept previous control plane: %w", err)
+						}
 					}
 					continue
 				}

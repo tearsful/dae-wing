@@ -90,7 +90,7 @@ func EnsureLocationAsset() string {
 	cur := strings.TrimSpace(os.Getenv("DAE_LOCATION_ASSET"))
 	if cur == "" {
 		cur = DefaultGeoDir
-		logrus.Infof("DAE_LOCATION_ASSET unset; defaulting to %s", cur)
+		logrus.Infof("未设置 DAE_LOCATION_ASSET，默认使用 %s", cur)
 	} else {
 		cur = filepath.Clean(cur)
 	}
@@ -200,7 +200,7 @@ func UpdateGeofile(fileName string) error {
 		// Leave terminal Done/Error snapshot for UI; idle is restored on next begin.
 	}()
 
-	logrus.Infof("Geofile update: TMP=%s TARGET=%s", tmpDir, destDir)
+	logrus.Infof("GEO 更新开始：临时目录=%s 目标目录=%s", tmpDir, destDir)
 
 	type staged struct {
 		name    string
@@ -212,24 +212,25 @@ func UpdateGeofile(fileName string) error {
 	for i, key := range keys {
 		entry := allow[key]
 		tmpPath := filepath.Join(tmpDir, entry.FileName)
-		setPhase(PhaseDownload, entry.FileName, "downloading", i+1)
-		if err := downloadToFile(entry.URLs, tmpPath); err != nil {
+		dest := filepath.Join(destDir, entry.FileName)
+		setPhase(PhaseDownload, entry.FileName, "下载中", i+1)
+		if err := downloadToFile(entry.URLs, tmpPath, dest); err != nil {
 			setProgressError(err)
-			return fmt.Errorf("download %s: %w", entry.FileName, err)
+			return fmt.Errorf("下载 %s 失败: %w", entry.FileName, err)
 		}
-		setPhase(PhaseVerify, entry.FileName, "verifying", i+1)
+		setPhase(PhaseVerify, entry.FileName, "校验中", i+1)
 		fi, err := os.Stat(tmpPath)
 		if err != nil || fi.Size() <= 0 {
-			err := fmt.Errorf("downloaded %s missing or empty", entry.FileName)
+			err := fmt.Errorf("下载的 %s 为空或不存在", entry.FileName)
 			setProgressError(err)
 			return err
 		}
 		files = append(files, staged{
 			name:    entry.FileName,
 			tmpPath: tmpPath,
-			dest:    filepath.Join(destDir, entry.FileName),
+			dest:    dest,
 		})
-		logrus.Infof("Geofile downloaded OK: %s (%d bytes)", entry.FileName, fi.Size())
+		logrus.Infof("GEO 文件下载完成：%s（%d 字节）", entry.FileName, fi.Size())
 	}
 
 	// Backup existing live files, then mv from /tmp into TARGET_DIR.
@@ -247,10 +248,10 @@ func UpdateGeofile(fileName string) error {
 				continue
 			}
 			if err := copyFile(item.bak, item.dest); err != nil {
-				logrus.Warnf("rollback %s from %s failed: %v", item.dest, item.bak, err)
+				logrus.Warnf("回滚 %s（自 %s）失败: %v", item.dest, item.bak, err)
 				continue
 			}
-			logrus.Warnf("rolled back %s from backup", item.dest)
+			logrus.Warnf("已从备份回滚 %s", item.dest)
 		}
 	}
 
@@ -259,31 +260,31 @@ func UpdateGeofile(fileName string) error {
 			return
 		}
 		if err := copyFile(bak, dest); err != nil {
-			logrus.Warnf("restore %s from %s failed: %v", dest, bak, err)
+			logrus.Warnf("恢复 %s（自 %s）失败: %v", dest, bak, err)
 			return
 		}
-		logrus.Warnf("restored %s from backup", dest)
+		logrus.Warnf("已从备份恢复 %s", dest)
 	}
 
 	for i, f := range files {
-		setPhase(PhaseBackup, f.name, "backing up", i+1)
+		setPhase(PhaseBackup, f.name, "备份中", i+1)
 		bak := ""
 		if _, err := os.Stat(f.dest); err == nil {
 			bak = filepath.Join(os.TempDir(), fmt.Sprintf("%s.backup.%s", f.name, time.Now().Format("20060102_150405")))
 			if err := copyFile(f.dest, bak); err != nil {
-				logrus.Warnf("backup %s failed: %v", f.dest, err)
+				logrus.Warnf("备份 %s 失败: %v", f.dest, err)
 				bak = ""
 			} else {
-				logrus.Infof("backed up %s → %s", f.dest, bak)
+				logrus.Infof("已备份 %s → %s", f.dest, bak)
 			}
 		}
-		setPhase(PhaseInstall, f.name, "installing", i+1)
+		setPhase(PhaseInstall, f.name, "安装中", i+1)
 		if err := os.Rename(f.tmpPath, f.dest); err != nil {
 			// Cross-device: copy then remove temp.
 			if err2 := copyFile(f.tmpPath, f.dest); err2 != nil {
 				restoreOne(f.dest, bak)
 				rollback()
-				err := fmt.Errorf("install %s → %s: rename=%v copy=%v", f.name, f.dest, err, err2)
+				err := fmt.Errorf("安装 %s → %s 失败: rename=%v copy=%v", f.name, f.dest, err, err2)
 				setProgressError(err)
 				return err
 			}
@@ -294,28 +295,48 @@ func UpdateGeofile(fileName string) error {
 		if err != nil || fi.Size() <= 0 {
 			restoreOne(f.dest, bak)
 			rollback()
-			err := fmt.Errorf("installed %s missing or empty", f.dest)
+			err := fmt.Errorf("安装后的 %s 为空或不存在", f.dest)
 			setProgressError(err)
 			return err
 		}
 		done = append(done, installed{dest: f.dest, bak: bak})
-		logrus.Infof("Geofile installed: %s (%d bytes)", f.dest, fi.Size())
+		logrus.Infof("GEO 文件已安装：%s（%d 字节）", f.dest, fi.Size())
 	}
 
 	// Keep newly installed files even if reload fails: dae may already be using
 	// them, and the next successful reload should see the updated assets.
-	setPhase(PhaseReload, "", "reloading service", len(files))
+	setPhase(PhaseReload, "", "重载服务", len(files))
 	if err := reloadService(); err != nil {
 		setProgressError(err)
 		return err
 	}
-	setPhase(PhaseDone, "", "completed", len(files))
+	setPhase(PhaseDone, "", "完成", len(files))
 	return nil
 }
 
-func downloadToFile(urls []string, tmpPath string) error {
+func estimateTotal(fileName, destPath string, contentLength int64) int64 {
+	if contentLength > 0 {
+		return contentLength
+	}
+	if fi, err := os.Stat(destPath); err == nil && fi.Size() > 0 {
+		return fi.Size()
+	}
+	switch fileName {
+	case "geosite.dat":
+		return 12 << 20
+	case "geoip.dat":
+		return 17 << 20
+	case "custom.dat":
+		return 3 << 20
+	default:
+		return -1
+	}
+}
+
+func downloadToFile(urls []string, tmpPath, destPath string) error {
 	client := &http.Client{Timeout: 5 * time.Minute}
 	var lastErr error
+	fileName := filepath.Base(tmpPath)
 	for _, url := range urls {
 		req, err := http.NewRequest(http.MethodGet, url, nil)
 		if err != nil {
@@ -323,16 +344,18 @@ func downloadToFile(urls []string, tmpPath string) error {
 			continue
 		}
 		req.Header.Set("User-Agent", "daed-geoupdate/1.0")
+		// Prefer identity so Content-Length is available for progress.
+		req.Header.Set("Accept-Encoding", "identity")
 		resp, err := client.Do(req)
 		if err != nil {
 			lastErr = fmt.Errorf("%s: %w", url, err)
-			logrus.Warn(lastErr)
+			logrus.Warnf("下载失败：%v", lastErr)
 			continue
 		}
 		if resp.StatusCode != http.StatusOK {
 			resp.Body.Close()
 			lastErr = fmt.Errorf("%s: HTTP %d", url, resp.StatusCode)
-			logrus.Warn(lastErr)
+			logrus.Warnf("下载失败：%v", lastErr)
 			continue
 		}
 		f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0644)
@@ -340,10 +363,7 @@ func downloadToFile(urls []string, tmpPath string) error {
 			resp.Body.Close()
 			return err
 		}
-		total := resp.ContentLength
-		if total <= 0 {
-			total = -1
-		}
+		total := estimateTotal(fileName, destPath, resp.ContentLength)
 		setDownloadBytes(0, total)
 		reader := &countingReader{r: io.LimitReader(resp.Body, maxGeofileBytes+1), total: total}
 		// LimitReader stops at max+1 so we can detect oversized bodies.
@@ -357,14 +377,14 @@ func downloadToFile(urls []string, tmpPath string) error {
 			} else if closeErr != nil {
 				lastErr = closeErr
 			} else {
-				lastErr = fmt.Errorf("%s: empty body", url)
+				lastErr = fmt.Errorf("%s: 响应体为空", url)
 			}
 			continue
 		}
 		if n > maxGeofileBytes {
 			os.Remove(tmpPath)
-			lastErr = fmt.Errorf("%s: exceeds size limit (%d bytes)", url, maxGeofileBytes)
-			logrus.Warn(lastErr)
+			lastErr = fmt.Errorf("%s: 超过大小限制（%d 字节）", url, maxGeofileBytes)
+			logrus.Warnf("下载失败：%v", lastErr)
 			continue
 		}
 		setDownloadBytes(n, n)
@@ -373,7 +393,7 @@ func downloadToFile(urls []string, tmpPath string) error {
 	if lastErr != nil {
 		return lastErr
 	}
-	return fmt.Errorf("no URL succeeded for %s", filepath.Base(tmpPath))
+	return fmt.Errorf("所有镜像均无法下载 %s", filepath.Base(tmpPath))
 }
 
 func copyFile(src, dst string) error {
@@ -400,16 +420,16 @@ func reloadService() error {
 		return err
 	}
 	if !sys.Running {
-		logrus.Infof("Geofile installed under %s; daed is not running, skip reload", GeoDir())
+		logrus.Infof("GEO 文件已安装到 %s；daed 未运行，跳过重载", GeoDir())
 		return nil
 	}
 	tx := db.BeginTx(context.TODO())
 	if _, err := config.Run(tx, false); err != nil {
 		tx.Rollback()
-		return fmt.Errorf("geofile installed but service reload failed: %w", err)
+		return fmt.Errorf("GEO 文件已安装但服务重载失败: %w", err)
 	}
 	tx.Commit()
-	logrus.Info("Geofile update applied; daed service reloaded")
+	logrus.Info("GEO 更新完成，服务已重载")
 	return nil
 }
 
@@ -462,24 +482,24 @@ func rescheduleLocked() error {
 	}
 	expr = strings.TrimSpace(expr)
 	if isCronDisabled(expr) {
-		logrus.Info("Geofile scheduled update disabled")
+		logrus.Info("GEO 定时更新已关闭")
 		return nil
 	}
 	if err := ValidateCron(expr); err != nil {
 		return err
 	}
 	id, err := c.AddFunc(expr, func() {
-		logrus.Info("Scheduled Geofile update starting…")
+		logrus.Info("开始执行 GEO 定时更新…")
 		if err := UpdateGeofile(""); err != nil {
-			logrus.Warnf("Scheduled Geofile update failed: %v", err)
+			logrus.Warnf("GEO 定时更新失败: %v", err)
 			return
 		}
-		logrus.Info("Scheduled Geofile update completed")
+		logrus.Info("GEO 定时更新完成")
 	})
 	if err != nil {
 		return err
 	}
 	entry = id
-	logrus.Infof("Geofile scheduled update enabled: %s (TARGET=%s)", expr, GeoDir())
+	logrus.Infof("GEO 定时更新已启用：%s（目标目录=%s）", expr, GeoDir())
 	return nil
 }

@@ -6,6 +6,7 @@
 package geoupdate
 
 import (
+	"fmt"
 	"io"
 	"sync"
 	"sync/atomic"
@@ -74,7 +75,7 @@ func beginProgress(fileTotal int) {
 			FileIndex:  0,
 			BytesTotal: -1,
 			Percent:    -1,
-			Message:    "starting",
+			Message:    "开始",
 		}
 	})
 }
@@ -123,25 +124,35 @@ func setDownloadBytes(read, total int64) {
 			if s.Percent > 100 {
 				s.Percent = 100
 			}
+			s.Message = fmt.Sprintf("%.1f%%", s.Percent)
 		} else {
 			s.Percent = -1
 			s.BytesTotal = -1
+			s.Message = fmt.Sprintf("%d bytes", read)
 		}
 	})
 }
 
 // countingReader reports download progress while copying the response body.
+// Updates are throttled so the UI can poll meaningful steps without lock thrash.
 type countingReader struct {
-	r     io.Reader
-	total int64
-	read  atomic.Int64
+	r        io.Reader
+	total    int64
+	read     atomic.Int64
+	lastEmit atomic.Int64
 }
 
 func (c *countingReader) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
 	if n > 0 {
 		cur := c.read.Add(int64(n))
-		setDownloadBytes(cur, c.total)
+		prev := c.lastEmit.Load()
+		// Emit every 64 KiB, or when finished / error, so the UI can animate.
+		force := err != nil || (c.total > 0 && cur >= c.total)
+		if force || cur-prev >= 64*1024 || prev == 0 {
+			c.lastEmit.Store(cur)
+			setDownloadBytes(cur, c.total)
+		}
 	}
 	return n, err
 }

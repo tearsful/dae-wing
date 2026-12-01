@@ -195,6 +195,11 @@ func UpdateGeofile(fileName string) error {
 		keys = []string{fileName}
 	}
 
+	beginProgress(len(keys))
+	defer func() {
+		// Leave terminal Done/Error snapshot for UI; idle is restored on next begin.
+	}()
+
 	logrus.Infof("Geofile update: TMP=%s TARGET=%s", tmpDir, destDir)
 
 	type staged struct {
@@ -204,15 +209,20 @@ func UpdateGeofile(fileName string) error {
 	}
 	var files []staged
 
-	for _, key := range keys {
+	for i, key := range keys {
 		entry := allow[key]
 		tmpPath := filepath.Join(tmpDir, entry.FileName)
+		setPhase(PhaseDownload, entry.FileName, "downloading", i+1)
 		if err := downloadToFile(entry.URLs, tmpPath); err != nil {
+			setProgressError(err)
 			return fmt.Errorf("download %s: %w", entry.FileName, err)
 		}
+		setPhase(PhaseVerify, entry.FileName, "verifying", i+1)
 		fi, err := os.Stat(tmpPath)
 		if err != nil || fi.Size() <= 0 {
-			return fmt.Errorf("downloaded %s missing or empty", entry.FileName)
+			err := fmt.Errorf("downloaded %s missing or empty", entry.FileName)
+			setProgressError(err)
+			return err
 		}
 		files = append(files, staged{
 			name:    entry.FileName,
@@ -255,7 +265,8 @@ func UpdateGeofile(fileName string) error {
 		logrus.Warnf("restored %s from backup", dest)
 	}
 
-	for _, f := range files {
+	for i, f := range files {
+		setPhase(PhaseBackup, f.name, "backing up", i+1)
 		bak := ""
 		if _, err := os.Stat(f.dest); err == nil {
 			bak = filepath.Join(os.TempDir(), fmt.Sprintf("%s.backup.%s", f.name, time.Now().Format("20060102_150405")))
@@ -266,12 +277,15 @@ func UpdateGeofile(fileName string) error {
 				logrus.Infof("backed up %s → %s", f.dest, bak)
 			}
 		}
+		setPhase(PhaseInstall, f.name, "installing", i+1)
 		if err := os.Rename(f.tmpPath, f.dest); err != nil {
 			// Cross-device: copy then remove temp.
 			if err2 := copyFile(f.tmpPath, f.dest); err2 != nil {
 				restoreOne(f.dest, bak)
 				rollback()
-				return fmt.Errorf("install %s → %s: rename=%v copy=%v", f.name, f.dest, err, err2)
+				err := fmt.Errorf("install %s → %s: rename=%v copy=%v", f.name, f.dest, err, err2)
+				setProgressError(err)
+				return err
 			}
 			_ = os.Remove(f.tmpPath)
 		}
@@ -280,7 +294,9 @@ func UpdateGeofile(fileName string) error {
 		if err != nil || fi.Size() <= 0 {
 			restoreOne(f.dest, bak)
 			rollback()
-			return fmt.Errorf("installed %s missing or empty", f.dest)
+			err := fmt.Errorf("installed %s missing or empty", f.dest)
+			setProgressError(err)
+			return err
 		}
 		done = append(done, installed{dest: f.dest, bak: bak})
 		logrus.Infof("Geofile installed: %s (%d bytes)", f.dest, fi.Size())
@@ -288,7 +304,13 @@ func UpdateGeofile(fileName string) error {
 
 	// Keep newly installed files even if reload fails: dae may already be using
 	// them, and the next successful reload should see the updated assets.
-	return reloadService()
+	setPhase(PhaseReload, "", "reloading service", len(files))
+	if err := reloadService(); err != nil {
+		setProgressError(err)
+		return err
+	}
+	setPhase(PhaseDone, "", "completed", len(files))
+	return nil
 }
 
 func downloadToFile(urls []string, tmpPath string) error {
@@ -318,8 +340,14 @@ func downloadToFile(urls []string, tmpPath string) error {
 			resp.Body.Close()
 			return err
 		}
+		total := resp.ContentLength
+		if total <= 0 {
+			total = -1
+		}
+		setDownloadBytes(0, total)
+		reader := &countingReader{r: io.LimitReader(resp.Body, maxGeofileBytes+1), total: total}
 		// LimitReader stops at max+1 so we can detect oversized bodies.
-		n, copyErr := io.Copy(f, io.LimitReader(resp.Body, maxGeofileBytes+1))
+		n, copyErr := io.Copy(f, reader)
 		closeErr := f.Close()
 		resp.Body.Close()
 		if copyErr != nil || closeErr != nil || n <= 0 {
@@ -339,6 +367,7 @@ func downloadToFile(urls []string, tmpPath string) error {
 			logrus.Warn(lastErr)
 			continue
 		}
+		setDownloadBytes(n, n)
 		return nil
 	}
 	if lastErr != nil {

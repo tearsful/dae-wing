@@ -165,6 +165,45 @@ func (r *queryResolver) GeoUpdateSchedule() (*GeoUpdateScheduleResolver, error) 
 	}, nil
 }
 
+type GeoUpdateProgressResolver struct {
+	Active     bool
+	Phase      string
+	FileName   string
+	FileIndex  int32
+	FileTotal  int32
+	BytesRead  int32
+	BytesTotal int32
+	Percent    float64
+	Message    string
+	Error      string
+}
+
+func (r *queryResolver) GeoUpdateProgress() (*GeoUpdateProgressResolver, error) {
+	p := geoupdate.GetProgress()
+	// Clamp to GraphQL Int range; geofiles are << 2GiB.
+	clamp := func(v int64) int32 {
+		if v < 0 {
+			return -1
+		}
+		if v > int64(^uint32(0)>>1) {
+			return int32(^uint32(0) >> 1)
+		}
+		return int32(v)
+	}
+	return &GeoUpdateProgressResolver{
+		Active:     p.Active,
+		Phase:      p.Phase,
+		FileName:   p.FileName,
+		FileIndex:  p.FileIndex,
+		FileTotal:  p.FileTotal,
+		BytesRead:  clamp(p.BytesRead),
+		BytesTotal: clamp(p.BytesTotal),
+		Percent:    p.Percent,
+		Message:    p.Message,
+		Error:      p.Error,
+	}, nil
+}
+
 type NodeLatencyResolver struct {
 	Link      string
 	LatencyMs *int32

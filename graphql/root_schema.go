@@ -43,6 +43,8 @@ type Query {
 	general: General! @hasRole(role: ADMIN)
 	# geoUpdateSchedule returns the cron used for built-in geosite/geoip auto-updates.
 	geoUpdateSchedule: GeoUpdateSchedule! @hasRole(role: ADMIN)
+	# geoUpdateProgress is polled while updateGeofile runs (download byte progress + phase).
+	geoUpdateProgress: GeoUpdateProgress! @hasRole(role: ADMIN)
 	# nodeLatencies returns best-effort TCP probe latency snapshots keyed by node link.
 	# Only nodes currently loaded in running outbound groups are included.
 	nodeLatencies: [NodeLatency!]! @hasRole(role: ADMIN)
@@ -162,6 +164,20 @@ type Mutation {
 type GeoUpdateSchedule {
 	cron: String!
 	defaultCron: String!
+}
+type GeoUpdateProgress {
+	active: Boolean!
+	phase: String!
+	fileName: String!
+	fileIndex: Int!
+	fileTotal: Int!
+	bytesRead: Int!
+	# bytesTotal is -1 when Content-Length is unknown.
+	bytesTotal: Int!
+	# percent is -1 when unknown; otherwise 0..100.
+	percent: Float!
+	message: String!
+	error: String!
 }
 type NodeLatency {
 	link: String!

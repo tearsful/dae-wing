@@ -228,7 +228,11 @@ loop:
 			// before retiring the old plane.
 			if err := c.LinkRoutingEpochPeer(newC); err != nil {
 				log.WithError(err).Errorln("[Reload] Failed to link routing epoch peers")
-				_ = newC.Close()
+				// Candidate already PublishRoutingEpoch + commitBpfHookFlip'd;
+				// Close alone would delete live LPM. Revert first, then revive.
+				if abandonErr := newC.AbandonSharedBpfReloadCandidate(); abandonErr != nil {
+					log.WithError(abandonErr).Warnln("[Reload] Failed to abandon published candidate after peer link error")
+				}
 				if releaseErr := c.ReleaseTCHooksAfterEject(); releaseErr != nil {
 					log.WithError(releaseErr).Warnln("[Reload] Failed to re-purge TC orphans after peer link failure")
 				}
@@ -245,8 +249,11 @@ loop:
 			}
 			if err := newC.ActivateBpfMaintenance(); err != nil {
 				log.WithError(err).Errorln("[Reload] Failed to activate BPF maintenance runtime")
-				c.UnlinkRoutingEpochPeer(newC)
-				_ = newC.Close()
+				// Keep peer linked through revert so ActiveRoutingEpochMap
+				// cache invalidation covers both generations, then abandon.
+				if abandonErr := newC.AbandonSharedBpfReloadCandidate(); abandonErr != nil {
+					log.WithError(abandonErr).Warnln("[Reload] Failed to abandon published candidate after maintenance activate error")
+				}
 				if releaseErr := c.ReleaseTCHooksAfterEject(); releaseErr != nil {
 					log.WithError(releaseErr).Warnln("[Reload] Failed to re-purge TC orphans after maintenance activate failure")
 				}

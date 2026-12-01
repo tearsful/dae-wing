@@ -53,18 +53,23 @@ func defaultAllowlist() map[string]geofileEntry {
 		"geoip.dat": {
 			FileName: "geoip.dat",
 			URLs: []string{
+				"https://cdn.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release/geoip.dat",
 				"https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat",
+				"https://raw.githubusercontent.com/v2rayA/dist-v2ray-rules-dat/master/geoip.dat",
 			},
 		},
 		"geosite.dat": {
 			FileName: "geosite.dat",
 			URLs: []string{
+				"https://cdn.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release/geosite.dat",
 				"https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat",
+				"https://raw.githubusercontent.com/v2rayA/dist-v2ray-rules-dat/master/geosite.dat",
 			},
 		},
 		"custom.dat": {
 			FileName: "custom.dat",
 			URLs: []string{
+				"https://cdn.jsdelivr.net/gh/Loyalsoldier/domain-list-custom@release/geosite.dat",
 				"https://github.com/Loyalsoldier/domain-list-custom/releases/latest/download/geosite.dat",
 			},
 		},

@@ -126,7 +126,9 @@ loop:
 				<-readyChan
 				log.Warnln("[Reload] Finished")
 				/* dae-wing start */
-				chCallback <- errReload
+				if chCallback != nil {
+					chCallback <- errReload
+				}
 				/* dae-wing end */
 			} else {
 				// Listening error.
@@ -146,6 +148,14 @@ loop:
 			logger.SetLogger(logrus.StandardLogger(), newConf.Global.LogLevel, disableTimestamp, nil)
 			log.SetOutput(oldLogOutput) // FIXME: THIS IS A HACK.
 			logrus.SetOutput(oldLogOutput)
+
+			// Match dae-core non-staged reload: free the DNS bind before the
+			// candidate Start(). Otherwise the new plane logs a bind failure,
+			// continues, then old Close stops the only working listener and
+			// local DNS stays down after an apparently successful reload.
+			if err := c.StopDNSListener(); err != nil {
+				log.WithError(err).Warnln("[Reload] Failed to stop previous DNS listener")
+			}
 
 			// New control plane.
 			obj := c.EjectBpf()
@@ -170,6 +180,11 @@ loop:
 				log.WithFields(logrus.Fields{
 					"err": err,
 				}).Errorln("[Reload] Failed to reload; try to roll back configuration")
+				// Candidate Close/abort may leave dae0peer orphans; re-purge
+				// before building the rollback generation or reviving.
+				if releaseErr := c.ReleaseTCHooksAfterEject(); releaseErr != nil {
+					log.WithError(releaseErr).Warnln("[Reload] Failed to re-purge TC orphans before rollback")
+				}
 				// Load last config back.
 				newC, err = newControlPlane(log, obj, dnsCache, conf, externGeoDataDirs)
 				if err != nil {
@@ -177,6 +192,9 @@ loop:
 					// the :2023 panel. Reinstate BPF + interface manager on the
 					// previous plane so operators can fix the bad config from the UI.
 					// EjectBpf closes ifmgr; InjectBpf alone would leave hotplug dead.
+					if releaseErr := c.ReleaseTCHooksAfterEject(); releaseErr != nil {
+						log.WithError(releaseErr).Warnln("[Reload] Failed to re-purge TC orphans before revive")
+					}
 					if reviveErr := c.ReviveAfterFailedReload(obj); reviveErr != nil {
 						log.WithFields(logrus.Fields{
 							"err":        err,
@@ -270,6 +288,8 @@ func newControlPlane(log *logrus.Logger, bpf interface{}, dnsCache map[string]*c
 	}
 
 	// New dae control plane (kdae options-based constructor).
+	// Match dae-core cmd: shared BPF handoff must run as a reload generation
+	// so flip/epoch bookkeeping stays consistent with the surviving plane.
 	c, err = control.NewControlPlaneWithContextOptions(
 		context.Background(),
 		log,
@@ -285,6 +305,7 @@ func newControlPlane(log *logrus.Logger, bpf interface{}, dnsCache map[string]*c
 			DirectDialer:         directDialers.Symmetric,
 			FullconeDirectDialer: directDialers.Fullcone,
 			SystemDNSResolver:    systemDNSResolver,
+			IsReload:             bpf != nil,
 		},
 	)
 	if err != nil {

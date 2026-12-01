@@ -167,11 +167,17 @@ loop:
 				// Load last config back.
 				newC, err = newControlPlane(log, obj, dnsCache, conf, externGeoDataDirs)
 				if err != nil {
-					obj.Close()
-					c.Close()
+					// Do NOT Fatalln: that crash-loops supervisord and takes down
+					// the :2023 panel. Reinstate BPF on the previous plane so
+					// operators can fix the bad config from the UI.
+					c.InjectBpf(obj)
 					log.WithFields(logrus.Fields{
 						"err": err,
-					}).Fatalln("[Reload] Failed to roll back configuration")
+					}).Errorln("[Reload] Failed to roll back; keeping previous control plane")
+					if newReloadMsg.Callback != nil {
+						newReloadMsg.Callback <- fmt.Errorf("reload failed and rollback failed: %w", err)
+					}
+					continue
 				}
 				newConf = conf
 				log.Errorln("[Reload] Last reload failed; rolled back configuration")

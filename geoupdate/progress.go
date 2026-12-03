@@ -26,16 +26,16 @@ const (
 
 // ProgressSnapshot is a point-in-time view of an in-flight geofile update.
 type ProgressSnapshot struct {
-	Active    bool
-	Phase     string
-	FileName  string
-	FileIndex int32
-	FileTotal int32
-	BytesRead int64
-	BytesTotal int64 // -1 when Content-Length is unknown
-	Percent   float64 // -1 when unknown
-	Message   string
-	Error     string
+	Active     bool
+	Phase      string
+	FileName   string
+	FileIndex  int32
+	FileTotal  int32
+	BytesRead  int64
+	BytesTotal int64   // -1 when Content-Length is unknown
+	Percent    float64 // -1 when unknown
+	Message    string
+	Error      string
 }
 
 type progressState struct {
@@ -144,10 +144,16 @@ type countingReader struct {
 
 func (c *countingReader) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
+	var cur int64
 	if n > 0 {
-		cur := c.read.Add(int64(n))
+		cur = c.read.Add(int64(n))
+	} else {
+		cur = c.read.Load()
+	}
+	// Emit every 64 KiB, and always on EOF/error (even with n==0) so the
+	// final snapshot matches the copied byte count without caller help.
+	if n > 0 || err != nil {
 		prev := c.lastEmit.Load()
-		// Emit every 64 KiB, or when finished / error, so the UI can animate.
 		force := err != nil || (c.total > 0 && cur >= c.total)
 		if force || cur-prev >= 64*1024 || prev == 0 {
 			c.lastEmit.Store(cur)

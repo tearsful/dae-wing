@@ -187,6 +187,8 @@ type NodeLatency {
 	checkedAt: Time
 	# recentMs is chronological TCP probe samples (oldest → newest), up to 10.
 	recentMs: [Int!]!
+	# recentAt parallels recentMs with each sample's probe time (null if unknown).
+	recentAt: [Time]!
 }
 enum Role {
 	ADMIN

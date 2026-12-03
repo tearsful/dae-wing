@@ -211,6 +211,7 @@ type NodeLatencyResolver struct {
 	Message   string
 	CheckedAt *graphql.Time
 	RecentMs  []int32
+	RecentAt  []*graphql.Time
 }
 
 func (r *queryResolver) NodeLatencies() ([]*NodeLatencyResolver, error) {
@@ -228,12 +229,20 @@ func (r *queryResolver) NodeLatencies() ([]*NodeLatencyResolver, error) {
 		if recent == nil {
 			recent = []int32{}
 		}
+		recentAt := make([]*graphql.Time, len(recent))
+		for i := range recent {
+			if i < len(s.RecentAt) && !s.RecentAt[i].IsZero() {
+				at := s.RecentAt[i]
+				recentAt[i] = &graphql.Time{Time: at}
+			}
+		}
 		item := &NodeLatencyResolver{
 			Link:      s.Link,
 			LatencyMs: s.LatencyMs,
 			Alive:     s.Alive,
 			Message:   s.Message,
 			RecentMs:  recent,
+			RecentAt:  recentAt,
 		}
 		if !s.CheckedAt.IsZero() {
 			item.CheckedAt = &graphql.Time{Time: s.CheckedAt}
